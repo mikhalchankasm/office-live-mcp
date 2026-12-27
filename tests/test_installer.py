@@ -294,3 +294,23 @@ def test_invalid_profile_isolated(copied, capsys):
     capsys.readouterr()
     assert install.uninstall_cmd(["--target", str(copied), "--keep-files", "--yes", "--json"]) == 0
     assert path.read_text() == "{unquoted: 'json5'}"
+
+
+@pytest.mark.parametrize("generic", [False, True])
+def test_wizard_never_takes_over_existing_profiles(copied, capsys, generic):
+    spec = reg.target("lmstudio")
+    path = Path(spec["path"])
+    env = {"OFFICE_LIVE_TOOLSETS": "excel"}
+    if generic:
+        reg.configure(reg.target("generic", config=str(path)), env)
+    else:
+        path.parent.mkdir(parents=True)
+        path.write_text(reg.render(spec, "", {}, cli._json_server_entry(env)), encoding="utf8")
+    before = path.read_bytes(), read_state()["registrations"]
+    info = next(c for c in installer.clients_info()["clients"] if c["id"] == "lmstudio")
+    assert info["manual"] and not info["registered"]
+    capsys.readouterr()
+    result = post(capsys, "--clients", "lmstudio", "--access", "readonly", "--toolsets", "word")
+    assert not result["added"] and "lmstudio" in result["kept"]
+    assert not post(capsys, "--clients", "none")["removed"]
+    assert (path.read_bytes(), read_state()["registrations"]) == before

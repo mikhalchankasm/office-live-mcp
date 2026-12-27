@@ -25,16 +25,21 @@ def clients_info() -> dict:
     records = _records(root)
     # Старый ZIP мог ещё не иметь ledger. Показываем свои пользовательские записи без записи state,
     # иначе мастер снимет их при postinstall/adopt_legacy как неотмеченные.
-    known = {reg.record_key(r) for r in records}
+    known = {reg.record_key(r): r["client"] for r in records}
+    manual = set()
     for client in WIZARD_CLIENTS:
         spec = reg.target(client)
-        if reg.record_key(spec) not in known and Path(spec["path"]).is_file():
+        managed_by = known.get(reg.record_key(spec))
+        if managed_by != client and Path(spec["path"]).is_file():
             try:
                 entry = reg.read_entry(spec)[2]
             except (OSError, ValueError):
                 continue  # postinstall reports unreadable profiles individually
             if reg.belongs(entry, command, args):
-                records.append({**spec, "command": command, "args": args, "root": root})
+                if managed_by is None and client in reg.LEGACY_CLIENTS:
+                    records.append({**spec, "command": command, "args": args, "root": root})
+                else:
+                    manual.add(client)
     detected = cli._detect_clients()
     clients, modes = [], set()
     for client, label in cli.CLIENT_LABELS.items():
@@ -49,7 +54,7 @@ def clients_info() -> dict:
                 access.add("readonly" if entry.get("env", {}).get("OFFICE_LIVE_MODE") == "readonly" else "full")
         modes.update(access)
         clients.append({"id": client, "label": label, "detected": bool(detected.get(client)),
-                        "registered": bool(own), "readonly": access == {"readonly"}})
+                        "manual": client in manual and not own, "registered": bool(own), "readonly": access == {"readonly"}})
     return {"clients": clients, "access": "mixed" if len(modes) > 1 else next(iter(modes), "full")}
 
 
@@ -163,8 +168,8 @@ def _postinstall(exe, ns, selected, result):
         own = [r for r in records if r["client"] == client]
         try:
             if client in selected and not own:
-                reg.configure(reg.target(client), env, server=(str(exe), []))
-                result["added"].append(client)
+                added = reg.configure(reg.target(client), env, server=(str(exe), []), only_new=True)
+                result["added" if added else "kept"].append(client)
             elif client not in selected and own:
                 failures = []
                 for record in own:

@@ -192,7 +192,7 @@ def _upsert(state, record):
     state["registrations"] = [r for r in state["registrations"] if record_key(r) != record_key(record)] + [record]
 
 
-def configure(spec, explicit, reset=False, full=False, force=False, dry_run=False, server=None):
+def configure(spec, explicit, reset=False, full=False, force=False, dry_run=False, server=None, *, only_new=False):
     read_state()  # предварительная проверка нужна и для dry-run
     path = Path(spec["path"])
     command, args, root = identity()
@@ -205,6 +205,8 @@ def configure(spec, explicit, reset=False, full=False, force=False, dry_run=Fals
             text, data, previous = read_entry(spec, before)
             if previous is not None and not belongs(previous, command, args) and not force:
                 raise ValueError(f"Конфликт {path}: запись {spec['name']} запускает {previous.get('command')!r}. Для замены нужен --force")
+            if only_new and previous is not None:
+                return False  # existing manual connection; do not take ownership
             entry = {} if reset else copy.deepcopy(previous or {})
             env = cli._merge_env(entry.get("env", {}), explicit, reset, full)
             entry.update(command=command, args=args)
@@ -227,6 +229,8 @@ def configure(spec, explicit, reset=False, full=False, force=False, dry_run=Fals
                 state = read_state()
                 if _bytes(path) != before:
                     continue
+                if only_new and any(record_key(r) == record_key(spec) for r in state["registrations"]):
+                    raise ValueError(f"{path}: регистрация уже учитывается отдельно; проверьте через setup")
                 if result.encode("utf-8") != before:
                     cli._backup(path)
                 if _bytes(path) != before:
@@ -244,7 +248,7 @@ def configure(spec, explicit, reset=False, full=False, force=False, dry_run=Fals
                 record["status"] = "confirmed"
                 write_state(state)
             print(f"Запись клиента записана и прочитана обратно: {path} ({spec['scope']}). Нужен перезапуск клиента.")
-            return
+            return True
         raise ValueError(f"Файл {path} изменён параллельно дважды; ничего не перезаписано. Повторите команду.")
 
 

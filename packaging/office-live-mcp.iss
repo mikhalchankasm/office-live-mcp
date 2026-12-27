@@ -73,6 +73,8 @@ en.Readonly=Read only
 ru.Readonly=Только чтение
 en.Detected=found on this computer
 ru.Detected=найден на компьютере
+en.Manual=connected separately, unchanged
+ru.Manual=подключён отдельно, без изменений
 en.Registered=connected
 ru.Registered=подключён
 en.OfficeMissing=Desktop Excel or Word is required. Neither is registered on this computer. Continue installing anyway?
@@ -247,10 +249,13 @@ begin
         if (ID <> '') and (ID <> 'vscode') then begin
           N := GetArrayLength(ClientIDs); SetArrayLength(ClientIDs, N + 1); ClientIDs[N] := ID;
           LabelText := JsonText(Items[I], 'label');
-          if JsonTrue(Items[I], 'registered') then LabelText := LabelText + ' (' + CustomMessage('Registered') + ')'
+          if JsonTrue(Items[I], 'manual') then LabelText := LabelText + ' (' + CustomMessage('Manual') + ')'
+          else if JsonTrue(Items[I], 'registered') then LabelText := LabelText + ' (' + CustomMessage('Registered') + ')'
           else if JsonTrue(Items[I], 'detected') then LabelText := LabelText + ' (' + CustomMessage('Detected') + ')';
           AgentsPage.Add(LabelText);
-          AgentsPage.Values[N] := JsonTrue(Items[I], 'registered') or ((not Updating) and JsonTrue(Items[I], 'detected'));
+          AgentsPage.CheckListBox.ItemEnabled[N] := not JsonTrue(Items[I], 'manual');
+          AgentsPage.Values[N] := AgentsPage.CheckListBox.ItemEnabled[N] and
+            (JsonTrue(Items[I], 'registered') or ((not Updating) and JsonTrue(Items[I], 'detected')));
         end;
       end;
       AgentsPage.Add(CustomMessage('Other'));

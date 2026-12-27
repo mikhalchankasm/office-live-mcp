@@ -114,8 +114,7 @@ def _cell_value(cell: ET.Element):
         value = v.text
         if kind == "s":
             try:
-                idx = int(value)
-                value = idx
+                value = int(value)
             except ValueError:
                 pass
         elif kind == "b":
@@ -307,18 +306,21 @@ def _scan_document(z: zipfile.ZipFile, peek_paragraphs: int) -> dict:
     peek: list[dict] = []
     placeholders: set[str] = set()
     paragraphs = []
+    parents = []
 
     class Document:
         in_text = False
         pending = ""
 
         def start(self, tag, attrs):
+            parents.append(tag)
             if not tag.startswith(ns):
                 return
             name = tag[len(ns):]
             if name == "p":
                 paragraphs.append({"style": None, "parts": []})
-            elif name == "pStyle" and paragraphs:
+            elif name == "pStyle" and paragraphs and parents[-3:-1] == [ns + "p", ns + "pPr"]:
+                # Свойства прежней редакции в pPrChange не определяют текущий стиль.
                 paragraphs[-1]["style"] = attrs.get(ns + "val")
             elif name == "t":
                 self.in_text = True
@@ -332,6 +334,7 @@ def _scan_document(z: zipfile.ZipFile, peek_paragraphs: int) -> dict:
                 paragraphs[-1]["parts"].append(text)
 
         def end(self, tag):
+            parents.pop()
             if tag == ns + "t":
                 self.in_text = False
             elif tag == ns + "p":

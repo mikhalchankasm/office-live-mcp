@@ -184,3 +184,14 @@ def test_exclusive_reopen_even_with_parse_error_alive(tmp_path, kind, broken):
     else:
         inspect(str(path))
     win32file.CreateFile(str(path), win32file.GENERIC_READ, 0, None, win32file.OPEN_EXISTING, 0, None).Close()
+
+
+def test_style_history_is_not_the_current_style(tmp_path):
+    path = tmp_path / "styles.docx"
+    history = '<w:pPrChange><w:pPr><w:pStyle w:val="Previous"/></w:pPr></w:pPrChange>'
+    body = ''.join(f'<w:p><w:pPr>{style}{history}</w:pPr><w:r><w:t>test</w:t></w:r></w:p>' for style in ('<w:pStyle w:val="Current"/>', ''))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f'<w:document xmlns:w="{inspect_file.W_NS}"><w:body>{body}</w:body></w:document>')
+    info = inspect_file.inspect_docx(str(path))
+    assert [p["style"] for p in info["peek"]] == ["Current", None]
+    assert info["paragraph_styles_used"] == {"Current": 1}

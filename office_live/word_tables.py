@@ -15,7 +15,6 @@ from .wd_common import (
     ALIGNMENTS,
     apply_table_style,
     ensure_free_anchor,
-    paragraph_index_at,
     pick_document,
 )
 
@@ -84,9 +83,13 @@ def word_list_tables(document: str = "") -> dict:
             style = None
         out.append({
             "index": i, "rows": rows, "columns": cols, "uniform": bool(t.Uniform), "style": style,
-            "first_cell": clean_word_text(t.Cell(1, 1).Range.Text)[:60], "start_paragraph": paragraph_index_at(doc, int(t.Range.Start)),
+            "first_cell": clean_word_text(t.Cell(1, 1).Range.Text)[:60], "_start": int(t.Range.Start),
             "nested": int(t.Tables.Count),
         })
+    if out:
+        indexes = wd.paragraph_indexes(doc, (item["_start"] for item in out))
+        for item in out:
+            item["start_paragraph"] = indexes[item.pop("_start")]
     return {"document": doc.Name, "tables": out}
 
 

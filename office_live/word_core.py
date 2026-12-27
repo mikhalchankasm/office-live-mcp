@@ -237,7 +237,11 @@ def word_get_structure(document: str = "", max_headings: int = 200, per_match_li
         except pywintypes.com_error:
             rows, cols = int(t.Rows.Count), None  # неоднородная таблица
         first = clean_word_text(t.Cell(1, 1).Range.Text)
-        tables.append({"index": i, "rows": rows, "columns": cols, "first_cell": truncate(first, 40)[0], "start_paragraph": paragraph_index_at(doc, int(t.Range.Start))})
+        tables.append({"index": i, "rows": rows, "columns": cols, "first_cell": truncate(first, 40)[0], "_start": int(t.Range.Start)})
+    if tables:
+        indexes = wd.paragraph_indexes(doc, (item["_start"] for item in tables))
+        for item in tables:
+            item["start_paragraph"] = indexes[item.pop("_start")]
     return {
         "document": doc.Name, "path": doc.FullName if doc.Path else None, "saved": bool(doc.Saved), "read_only": bool(doc.ReadOnly),
         "pages": int(doc.ComputeStatistics(2)), "words": int(doc.ComputeStatistics(0)), "characters": int(doc.ComputeStatistics(3)),
@@ -346,9 +350,9 @@ def word_close_document(document: str, save: bool = False, discard: bool = False
         save: save before closing.
         discard: close without saving unsaved changes.
     """
-    if not document:
+    if not (document or "").strip():
         raise ToolError("'document' is required for closing.")
-    app, doc = pick_document(document, allow_autosave=True)
+    app, doc = pick_document(document, allow_autosave=True, exact_only=True)
     name = doc.Name
     saved_first = False
     if not doc.Saved:
@@ -365,7 +369,10 @@ def word_close_document(document: str, save: bool = False, discard: bool = False
         elif not discard:
             raise ToolError(f"{name} has unsaved changes. Pass save=true to save them or discard=true to drop them.")
     doc.Close(0)  # wdDoNotSaveChanges
-    remaining = [d.Name for a, d in all_documents()] if _word_running() else []
+    opened = all_documents() if _word_running() else []
+    if any(obj == doc for _, obj in opened):
+        raise ToolError(f"{name} is still open after Close(). Check the application before retrying.")
+    remaining = [obj.Name for _, obj in opened]
     return {"ok": True, "closed": name, "saved_before_close": saved_first, "open_documents": remaining}
 
 
@@ -466,11 +473,12 @@ def word_read_document(
     app, doc = pick_document(document)
     m = mode.lower()
     if m == "text":
-        text = doc.Content.Text.replace("\r", "\n").replace("\x07", "\t").replace("\x0b", "\n")
+        text = doc.Content.Text
         total = len(text)
         off = max(0, int(offset))
         limit = max(1, int(max_chars))
-        chunk = text[off:off + limit]
+        # Все замены односимвольные: смещения Python сохраняются и для символов вне BMP.
+        chunk = text[off:off + limit].replace("\r", "\n").replace("\x07", "\t").replace("\x0b", "\n")
         return {
             "document": doc.Name, "total_chars": total, "offset": off, "returned_chars": len(chunk),
             "truncated": off + limit < total, "next_offset": off + limit if off + limit < total else None, "text": chunk,

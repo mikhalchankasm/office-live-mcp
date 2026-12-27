@@ -264,6 +264,10 @@ def test_word_tables_stay_separate_and_multiline_cells(srv, doc):
     srv.call("word_create_table", document=doc, data=[["Item", "Qty"], ["Kiwi\n(green)", 2]])
     srv.call("word_create_table", document=doc, data=[["A", "B"], [1, 2]], position="after_paragraph", paragraph=1)  # вплотную к первой
     tables = srv.call("word_list_tables", document=doc)["tables"]
+    structure = srv.call("word_get_structure", document=doc)["tables"]
+    paragraphs = srv.call("word_read_document", document=doc, mode="paragraphs")["paragraphs"]
+    for group in (tables, structure):
+        assert [paragraphs[t["start_paragraph"] - 1]["text"] for t in group] == ["A", "Item"]
     assert [(t["rows"], t["columns"], t["nested"]) for t in tables] == [(2, 2, 0), (2, 2, 0)]
     assert srv.call("word_read_table", document=doc, table_index=2)["values"][1] == ["Kiwi\n(green)", "2"]
     srv.call("word_write_table", document=doc, table_index=1, values=[["x", "y"], ["z", "w"]], start_row=2)

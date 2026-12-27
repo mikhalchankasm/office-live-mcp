@@ -49,3 +49,15 @@ Performed by `scripts/release.py`.
 - Owner: installs or updates and accepts it live — the only owner step.
 - winget: new manifests prepared for the owner to submit (the owner submits).
 - Delete merged branches, prune worktrees, archive executor reports in `docs/dev/`.
+
+### WinGet
+
+The tag run uploads `winget-manifests` separately from the binaries. CI checks VersionInfo,
+the tag, and all four Microsoft 1.28.0 schemas. Use the artifact from the published tag run only.
+Compare InstallerSha256 with the downloaded setup and run `winget validate --manifest <version-directory>`.
+The owner submits that directory to winget-pkgs. No token or submission is needed in CI.
+
+To regenerate locally from the published binary, run
+`python scripts/winget.py dist/office-live-mcp-X.Y.Z-setup.exe --tag vX.Y.Z --date YYYY-MM-DD`
+with the release date. This runs native validation and writes under `artifacts/winget/manifests/`.
+Use a fresh `--output DIR` for a second run. Existing versions are never overwritten.

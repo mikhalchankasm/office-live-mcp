@@ -20,7 +20,7 @@ from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 
 from . import __version__
-from .cli import CLIENT_LABELS, _atomic_write, _office_installed, setup_cmd
+from .cli import _atomic_write, _office_installed, setup_cmd
 from .state import file_lock, forget_install, read_state, remember_install, state_path
 from .install_files import check_path, check_tree, digest, remaining_paths, removal_plan, remove_files, write_manifest
 
@@ -407,9 +407,7 @@ def _uninstall(ns) -> int:
     specs = [r for r in state["registrations"] if reg.same_path(r["root"], root)]
     # Старые установки не имели state: читаем только известные пользовательские адреса.
     known = {reg.record_key(r) for r in specs}
-    for client in CLIENT_LABELS:
-        if client == "vscode":
-            continue
+    for client in reg.LEGACY_CLIENTS:
         spec = reg.target(client)
         if reg.record_key(spec) not in known and Path(spec["path"]).exists():
             specs.append(spec)

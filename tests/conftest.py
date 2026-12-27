@@ -19,6 +19,9 @@ if os.environ.get("OFFICE_LIVE_LIVE_TESTS") != "1":
     for _key in list(os.environ):
         if _key.startswith("OFFICE_LIVE_") and _key not in {"OFFICE_LIVE_LIVE_TESTS", "OFFICE_LIVE_TEST_EXE", "OFFICE_LIVE_SETUP_EXE_TEST"}:
             os.environ.pop(_key)
+    for _key in ("COPILOT_HOME", "CLINE_MCP_SETTINGS_PATH", "XDG_CONFIG_HOME", "OPENCLAW_CONFIG_PATH",
+                 "OPENCLAW_STATE_DIR", "OPENCLAW_HOME", "OPENCLAW_PROFILE"):
+        os.environ.pop(_key, None)
     _profile = tempfile.mkdtemp(prefix="office-live-profile-")
     for _key, _part in (("USERPROFILE", "home"), ("HOME", "home"), ("APPDATA", "roaming"),
                         ("LOCALAPPDATA", "local"), ("CODEX_HOME", "home/.codex")):

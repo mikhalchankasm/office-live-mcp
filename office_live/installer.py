@@ -29,7 +29,10 @@ def clients_info() -> dict:
     for client in WIZARD_CLIENTS:
         spec = reg.target(client)
         if reg.record_key(spec) not in known and Path(spec["path"]).is_file():
-            entry = reg.read_entry(spec)[2]
+            try:
+                entry = reg.read_entry(spec)[2]
+            except (OSError, ValueError):
+                continue  # postinstall reports unreadable profiles individually
             if reg.belongs(entry, command, args):
                 records.append({**spec, "command": command, "args": args, "root": root})
     detected = cli._detect_clients()
@@ -38,7 +41,10 @@ def clients_info() -> dict:
         own = [r for r in records if r["client"] == client]
         access = set()
         for record in own:
-            entry = reg.read_entry(record)[2]
+            try:
+                entry = reg.read_entry(record)[2]
+            except (OSError, ValueError):
+                continue  # keep a recorded connection checked
             if reg.belongs(entry, record["command"], record.get("args", [])):
                 access.add("readonly" if entry.get("env", {}).get("OFFICE_LIVE_MODE") == "readonly" else "full")
         modes.update(access)
@@ -81,6 +87,8 @@ def postinstall_cmd(args) -> int:
     parser = argparse.ArgumentParser(prog="office-live-mcp postinstall")
     parser.add_argument("--clients", default="keep")
     parser.add_argument("--access", choices=["full", "readonly"], default="full")
+    parser.add_argument("--toolsets", choices=["all", "core", "excel", "word"], default="all")
+    parser.add_argument("--snippet", action="store_true")
     parser.add_argument("--no-links", action="store_true")
     parser.add_argument("--json", action="store_true")
     ns = parser.parse_args(args)
@@ -134,6 +142,11 @@ def _postinstall(exe, ns, selected, result):
                 result["problems"].append("officelive://: регистрация не подтверждена; повторите setup --links")
         except (OSError, ValueError) as exc:
             result["problems"].append(f"officelive://: {exc}")
+    env = {"OFFICE_LIVE_MODE": "readonly"} if ns.access == "readonly" else {}
+    if ns.toolsets != "all":
+        env["OFFICE_LIVE_TOOLSETS"] = ns.toolsets
+    if ns.snippet:
+        result["snippet"] = json.dumps({"mcpServers": {cli.SERVER_NAME: cli._json_server_entry(env)}}, ensure_ascii=False, indent=2)
     records = _records(root)
     registered = {r["client"] for r in records}
     if selected == "keep":
@@ -150,7 +163,7 @@ def _postinstall(exe, ns, selected, result):
         own = [r for r in records if r["client"] == client]
         try:
             if client in selected and not own:
-                reg.configure(reg.target(client), {"OFFICE_LIVE_MODE": "readonly"} if ns.access == "readonly" else {}, server=(str(exe), []))
+                reg.configure(reg.target(client), env, server=(str(exe), []))
                 result["added"].append(client)
             elif client not in selected and own:
                 failures = []

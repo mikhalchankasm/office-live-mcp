@@ -190,3 +190,33 @@ def test_force_changes_http_transport_to_stdio():
     assert setup("cursor", "--force") == 0
     result = entry("cursor")
     assert result["type"] == "stdio" and "url" not in result and result["timeout"] == 20
+
+
+def test_jsonc_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    path = tmp_path / "opencode/opencode.jsonc"
+    path.parent.mkdir()
+    original = '{// header\n "mcp": { /* keep */ "other": {"command":["a//b",],}, }, "url":"https://host",}'
+    path.write_text(original)
+    assert setup("opencode", "--readonly", "--toolsets", "word") == 0
+    assert setup("opencode", "--toolsets", "excel") == 0
+    assert entry("opencode")["env"] == {"OFFICE_LIVE_MODE": "readonly", "OFFICE_LIVE_TOOLSETS": "excel"}
+    assert setup("opencode", "--remove") == 0
+    assert path.read_text().replace("{  /*", "{ /*") == original
+
+
+@pytest.mark.parametrize("client,key", [("copilot", "COPILOT_HOME"), ("cline", "CLINE_MCP_SETTINGS_PATH"), ("openclaw", "OPENCLAW_CONFIG_PATH")])
+def test_override_paths(tmp_path, monkeypatch, client, key):
+    path = tmp_path / "custom" / "mcp-config.json"
+    monkeypatch.setenv(key, str(path.parent if client == "copilot" else path))
+    assert setup(client) == 0
+    assert Path(reg.target(client)["path"]) == path and path.exists()
+    assert cli._detect_clients()[client]
+
+
+def test_reject_ambiguous_json_before_write(tmp_path):
+    path = tmp_path / "custom.json"
+    path.write_text('{"mcpServers": {}, "mcpServers": {"other": 1}}')
+    before = path.read_bytes()
+    assert setup("copilot", "--config", str(path)) == 1
+    assert path.read_bytes() == before and not state_path().exists()

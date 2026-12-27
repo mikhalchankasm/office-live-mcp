@@ -57,8 +57,16 @@ en.Agents=Agents
 ru.Agents=Агенты
 en.AgentDescription=Select the agents to connect to Office Live MCP.
 ru.AgentDescription=Выберите агентов для подключения к Office Live MCP.
-en.AccessNote=Access applies only to added agents. Connected agents keep their settings. Uncheck an agent to disconnect it in all recorded scopes. Use the Start menu shortcut for VS Code / projects.
-ru.AccessNote=Режим применяется только к добавляемым агентам. Подключённые сохраняют настройки. Снятая отметка отключает агента во всех учтённых областях. VS Code / проекты: через ярлык «Подключить к агентам».
+en.Other=Other MCP client (show JSON to copy)
+ru.Other=Другой MCP-клиент (показать JSON для копирования)
+en.AccessTitle=Access and tools
+ru.AccessTitle=Доступ и инструменты
+en.AccessNote=Options apply to new connections only. Existing agents keep their settings. Unchecking an agent disconnects it in all recorded scopes.
+ru.AccessNote=Выбор действует только для новых подключений. Подключённые агенты сохранят настройки. Снятие отметки отключит агента во всех учтённых областях.
+en.ToolsAll=All tools
+ru.ToolsAll=Все инструменты
+en.ToolsCore=Core Excel and Word tools
+ru.ToolsCore=Основные инструменты Excel и Word
 en.Full=Full access
 ru.Full=Полный доступ
 en.Readonly=Read only
@@ -116,6 +124,8 @@ Type: dirifempty; Name: "{app}"
 
 var
   AgentsPage: TInputOptionWizardPage;
+  AccessPage: TWizardPage;
+  Toolsets: TNewComboBox;
   ResultPage: TOutputMsgMemoWizardPage;
   FullRadio, ReadonlyRadio: TNewRadioButton;
   AccessNote: TNewStaticText;
@@ -199,20 +209,30 @@ begin
   AgentsPage := CreateInputOptionPage(wpInstalling, CustomMessage('Agents'),
     CustomMessage('AgentDescription'), '', False, True);
   AgentsPage.CheckListBox.Top := 0;
-  AgentsPage.CheckListBox.Height := ScaleY(124);
-  FullRadio := TNewRadioButton.Create(AgentsPage);
-  FullRadio.Parent := AgentsPage.Surface;
-  FullRadio.SetBounds(0, ScaleY(132), AgentsPage.SurfaceWidth, ScaleY(22));
-  FullRadio.Caption := CustomMessage('Full'); FullRadio.Checked := True;
-  ReadonlyRadio := TNewRadioButton.Create(AgentsPage);
-  ReadonlyRadio.Parent := AgentsPage.Surface;
-  ReadonlyRadio.SetBounds(0, ScaleY(156), AgentsPage.SurfaceWidth, ScaleY(22));
+  AgentsPage.CheckListBox.Height := AgentsPage.SurfaceHeight;
+  AccessPage := CreateCustomPage(AgentsPage.ID, CustomMessage('AccessTitle'), '');
+  FullRadio := TNewRadioButton.Create(AccessPage);
+  FullRadio.Parent := AccessPage.Surface;
+  FullRadio.SetBounds(0, 0, AccessPage.SurfaceWidth, ScaleY(22));
+  FullRadio.Caption := CustomMessage('Full');
+  ReadonlyRadio := TNewRadioButton.Create(AccessPage);
+  ReadonlyRadio.Parent := AccessPage.Surface;
+  ReadonlyRadio.SetBounds(0, ScaleY(26), AccessPage.SurfaceWidth, ScaleY(22));
   ReadonlyRadio.Caption := CustomMessage('Readonly');
-  AccessNote := TNewStaticText.Create(AgentsPage);
-  AccessNote.Parent := AgentsPage.Surface; AccessNote.AutoSize := False;
-  AccessNote.SetBounds(0, ScaleY(188), AgentsPage.SurfaceWidth, AgentsPage.SurfaceHeight - ScaleY(188));
+  Toolsets := TNewComboBox.Create(AccessPage);
+  Toolsets.Parent := AccessPage.Surface;
+  Toolsets.Style := csDropDownList;
+  Toolsets.SetBounds(0, ScaleY(62), AccessPage.SurfaceWidth, ScaleY(26));
+  Toolsets.Items.Add(CustomMessage('ToolsAll') + ' (all)');
+  Toolsets.Items.Add(CustomMessage('ToolsCore') + ' (core)');
+  Toolsets.Items.Add('Excel');
+  Toolsets.Items.Add('Word');
+  Toolsets.ItemIndex := 0;
+  AccessNote := TNewStaticText.Create(AccessPage);
+  AccessNote.Parent := AccessPage.Surface; AccessNote.AutoSize := False;
+  AccessNote.SetBounds(0, ScaleY(106), AccessPage.SurfaceWidth, AccessPage.SurfaceHeight - ScaleY(106));
   AccessNote.WordWrap := True; AccessNote.Caption := CustomMessage('AccessNote');
-  ResultPage := CreateOutputMsgMemoPage(AgentsPage.ID, CustomMessage('Result'), '', '', '');
+  ResultPage := CreateOutputMsgMemoPage(AccessPage.ID, CustomMessage('Result'), '', '', '');
 end;
 
 procedure LoadClients;
@@ -233,6 +253,7 @@ begin
           AgentsPage.Values[N] := JsonTrue(Items[I], 'registered') or ((not Updating) and JsonTrue(Items[I], 'detected'));
         end;
       end;
+      AgentsPage.Add(CustomMessage('Other'));
       ClientsValid := GetArrayLength(ClientIDs) > 0;
       ReadonlyRadio.Checked := JsonText(Data, 'access') = 'readonly';
       FullRadio.Checked := not ReadonlyRadio.Checked;
@@ -253,13 +274,16 @@ begin
     if CompareText(ParamStr(I), Name) = 0 then begin Result := True; Exit; end;
 end;
 
-procedure ConfigureInstallation(const Clients, Access: String);
+procedure ConfigureInstallation(const Clients, Access, Preset: String);
 var Params, Data, Problem: String;
 begin
   if PostinstallDone then Exit;
   PostinstallDone := True;
   // Values are passed as argv, never through cmd.exe/PowerShell.
   Params := 'postinstall --json --clients ' + AddQuotes(Clients) + ' --access ' + AddQuotes(Access);
+  Params := Params + ' --toolsets ' + AddQuotes(Preset);
+  if not WizardSilent and ClientsValid then
+    if AgentsPage.Values[GetArrayLength(ClientIDs)] then Params := Params + ' --snippet';
   if HasSwitch('/NOLINKS') then Params := Params + ' --no-links';
   PostinstallCode := RunCLI(Params, Data, Problem);
   if (PostinstallCode = 0) and not JsonTrue(Data, 'ok') then begin
@@ -271,6 +295,8 @@ begin
   if PostinstallCode = 0 then ResultText := CustomMessage('Success')
   else ResultText := CustomMessage('Problem') + #13#10#13#10 + Problem;
   Log(ResultText);
+  if JsonText(Data, 'snippet') <> '' then
+    ResultText := ResultText + #13#10#13#10 + CustomMessage('Other') + #13#10 + JsonText(Data, 'snippet');
   if not WizardSilent then ResultPage.RichEditViewer.Text := ResultText;
 end;
 
@@ -292,7 +318,7 @@ begin
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
-var I: Integer; Clients, Access, Status: String;
+var I: Integer; Clients, Access, Status, Preset: String;
 begin
   Result := True;
   if CurPageID = wpReady then begin
@@ -302,7 +328,7 @@ begin
       if not Result then WizardForm.Close;
     end;
   end;
-  if (CurPageID = AgentsPage.ID) and not WizardSilent then begin
+  if (CurPageID = AccessPage.ID) and not WizardSilent then begin
     Clients := '';
     for I := 0 to GetArrayLength(ClientIDs) - 1 do
       if AgentsPage.Values[I] then begin
@@ -312,7 +338,13 @@ begin
     if Clients = '' then Clients := 'none';
     if not ClientsValid then Clients := 'keep';
     Access := 'full'; if ReadonlyRadio.Checked then Access := 'readonly';
-    ConfigureInstallation(Clients, Access);
+    Preset := 'all';
+    case Toolsets.ItemIndex of
+      1: Preset := 'core';
+      2: Preset := 'excel';
+      3: Preset := 'word';
+    end;
+    ConfigureInstallation(Clients, Access, Preset);
   end;
 end;
 
@@ -326,14 +358,14 @@ begin
     if WizardSilent then begin
       DefaultClients := 'none'; if Updating then DefaultClients := 'keep';
       Clients := ExpandConstant('{param:CLIENTS|' + DefaultClients + '}');
-      ConfigureInstallation(Clients, ExpandConstant('{param:ACCESS|full}'));
+      ConfigureInstallation(Clients, ExpandConstant('{param:ACCESS|full}'), ExpandConstant('{param:TOOLSETS|all}'));
     end;
   end;
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := WizardSilent and ((PageID = AgentsPage.ID) or (PageID = ResultPage.ID));
+  Result := WizardSilent and ((PageID = AgentsPage.ID) or (PageID = AccessPage.ID) or (PageID = ResultPage.ID));
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

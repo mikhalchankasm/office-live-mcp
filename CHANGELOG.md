@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Connect GitHub Copilot (VS Code and CLI), Google Antigravity, LM Studio, OpenCode, Cline (CLI and VS Code) and OpenClaw on Windows. Copy a JSON example for other MCP clients.
+- Pick all, core, Excel or Word tools for new connections in setup. Existing connections retain their settings.
+- Preserve surrounding JSONC comments and ask for the project folder when connecting legacy VS Code from Start.
+- Prepare validated English and Russian WinGet manifests alongside CI builds for owner submission.
+
 ## 0.6.1 — 2026-12-27
 
 Faster large document inspection and safer closing in Word and Excel.

@@ -76,7 +76,7 @@ def office_inspect_file(path: str = "", name: str = "", peek_rows: int = 6, incl
         if ext in ("xlsx", "xlsm", "xltx", "xltm"):
             info = inspect_xlsx(full, peek_rows, include_vba_source, vba_module)
         elif ext in ("docx", "docm", "dotx", "dotm"):
-            info = inspect_docx(full, min(int(peek_rows), 20) or 8, include_vba_source, vba_module)
+            info = inspect_docx(full, max(0, min(int(peek_rows), 20)), include_vba_source, vba_module)
         else:
             raise ToolError(f"Unsupported file type '.{ext}' (supported: xlsx, xlsm, xltx, xltm, docx, docm, dotx, dotm).")
     except (OSError, KeyError) as exc:

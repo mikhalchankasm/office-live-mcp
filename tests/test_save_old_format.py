@@ -172,6 +172,30 @@ def test_close_legacy_book_refuses_if_save_did_not_mark_it_saved(book):
     assert book.app.DisplayAlerts is True and book.wb.CheckCompatibility is True
 
 
+@pytest.mark.parametrize("app", ["excel", "word"])
+@pytest.mark.parametrize("case", ["cancelled", "readonly", "saved", "discard"])
+def test_close_requires_confirmed_save_or_explicit_discard(book, monkeypatch, app, case):
+    from office_live import word_core
+
+    book.wb.FileFormat = 51  # xlOpenXMLWorkbook
+    book.wb.saved_after_save = case == "saved"
+    book.wb.ReadOnly = case == "readonly"
+    close = core.excel_close_workbook
+    if app == "word":
+        monkeypatch.setattr(word_core, "pick_document", lambda *a, **kw: (book.app, book.wb))
+        monkeypatch.setattr(word_core, "_word_running", lambda: False)
+        close = word_core.word_close_document
+    if case in ("cancelled", "readonly"):
+        with pytest.raises(ToolError, match="left open" if case == "cancelled" else "read-only"):
+            close(book.wb.Name, save=True)
+        assert [e[0] for e in book.events] == (["Save", "Saved"] if case == "cancelled" else [])
+    else:
+        result = close(book.wb.Name, save=case == "saved", discard=case == "discard")
+        assert result["saved_before_close"] is (case == "saved")
+        assert book.events[-1] == ("Close", False)
+        assert len(book.events) == (3 if case == "saved" else 1)
+
+
 def test_close_modern_book_preserves_response_and_prompt_flags(book):
     book.wb.FileFormat = 51
     assert core.excel_close_workbook(book.wb.Name, save=True) == {
@@ -179,3 +203,29 @@ def test_close_modern_book_preserves_response_and_prompt_flags(book):
     }
     assert book.events == [("Save", True, True), ("Saved", True), ("Close", False)]
 
+
+
+@pytest.mark.parametrize("kind", ["excel", "word"])
+def test_discard_requires_exact_target(kind, monkeypatch):
+    from unittest.mock import Mock
+
+    from office_live import com, word_core
+    from tests.history_fakes import Collection
+
+    obj = SimpleNamespace(Name="office-live-test", Path="", Saved=False, Close=Mock())
+    app = SimpleNamespace(ActiveWorkbook=obj, ActiveDocument=obj, Documents=Collection([obj]), Workbooks=Collection([obj]))
+    monkeypatch.setattr(com, "apps", lambda *a: [app])
+    mod, close = (core, core.excel_close_workbook) if kind == "excel" else (word_core, word_core.word_close_document)
+    monkeypatch.setattr(mod, f"_{kind}_running", lambda: False)
+    for target in ("   ", "off"):
+        with pytest.raises(ToolError):
+            close(target, discard=True)
+        obj.Close.assert_not_called()
+    assert close(obj.Name, discard=True)["closed"] == obj.Name
+    obj.Close.assert_called_once_with(False)
+    monkeypatch.setattr(mod, f"_{kind}_running", lambda: True)
+    with pytest.raises(ToolError, match="still open"):
+        close(obj.Name, discard=True)
+    other = SimpleNamespace(Name=obj.Name, Path="")
+    monkeypatch.setattr(mod, "all_workbooks" if kind == "excel" else "all_documents", lambda: [(app, other)])
+    assert close(obj.Name, discard=True)["closed"] == obj.Name

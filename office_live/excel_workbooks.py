@@ -285,9 +285,9 @@ def excel_close_workbook(workbook: str, save: bool = False, discard: bool = Fals
         save: save before closing.
         discard: close without saving unsaved changes.
     """
-    if not workbook:
+    if not (workbook or "").strip():
         raise ToolError("'workbook' is required for closing.")
-    app, wb = pick_workbook(workbook, allow_autosave=True)
+    app, wb = pick_workbook(workbook, allow_autosave=True, exact_only=True)
     name = wb.Name
     saved_first = False
     compatibility_skipped = False
@@ -296,14 +296,19 @@ def excel_close_workbook(workbook: str, save: bool = False, discard: bool = Fals
             if not wb.Path:
                 raise ToolError(f"{name} has never been saved; use excel_save_as first or pass discard=true.")
             check_path(wb.FullName, "write")  # зона доступа и запретные каталоги — и для сохранения уже открытой книги
+            if wb.ReadOnly:
+                raise ToolError(f"{name} is open read-only; use excel_save_as to write a copy.")
             compatibility_skipped = _save_workbook(app, wb)
-            if compatibility_skipped and not wb.Saved:
+            if not wb.Saved:
                 raise ToolError(f"{name} still has unsaved changes after Save(); the workbook was left open. Use excel_save_as to write a copy.")
             saved_first = True
         elif not discard:
             raise ToolError(f"{name} has unsaved changes. Pass save=true to save them or discard=true to drop them.")
     wb.Close(False)
-    remaining = [w.Name for a, w in all_workbooks()] if _excel_running() else []
+    opened = all_workbooks() if _excel_running() else []
+    if any(obj == wb for _, obj in opened):
+        raise ToolError(f"{name} is still open after Close(). Check the application before retrying.")
+    remaining = [obj.Name for _, obj in opened]
     result = {"ok": True, "closed": name, "saved_before_close": saved_first, "open_workbooks": remaining}
     if compatibility_skipped:
         result.update(compatibility_check_skipped=True, note=_COMPATIBILITY_NOTE)

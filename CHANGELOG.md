@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Word table listings count paragraphs in one pass. Text pages normalize line breaks only within the requested slice.
+- Close commands report an error if Office still lists the same object after closing.
+- Closing a Word document or Excel workbook requires the exact name or full path, even when only one file is open.
+- Word and Excel keep the document open if a requested save leaves unsaved changes. Save-on-close refuses dirty read-only files.
+- `office_inspect_file` streams large Word documents and Excel sheets with less memory, resolves preview strings beyond index 299999 and respects `peek_rows=0` in both formats.
+
 ## 0.6.0 — 2026-10-31
 
 Word batch replace, paragraph shading and borders, untracked fragment edits, revert to the saved file.

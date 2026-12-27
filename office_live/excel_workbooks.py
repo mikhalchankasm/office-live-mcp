@@ -296,8 +296,10 @@ def excel_close_workbook(workbook: str, save: bool = False, discard: bool = Fals
             if not wb.Path:
                 raise ToolError(f"{name} has never been saved; use excel_save_as first or pass discard=true.")
             check_path(wb.FullName, "write")  # зона доступа и запретные каталоги — и для сохранения уже открытой книги
+            if wb.ReadOnly:
+                raise ToolError(f"{name} is open read-only; use excel_save_as to write a copy.")
             compatibility_skipped = _save_workbook(app, wb)
-            if compatibility_skipped and not wb.Saved:
+            if not wb.Saved:
                 raise ToolError(f"{name} still has unsaved changes after Save(); the workbook was left open. Use excel_save_as to write a copy.")
             saved_first = True
         elif not discard:

@@ -1,7 +1,7 @@
 """Разбор файлов Office БЕЗ запуска приложения: xlsx/xlsm (листы, диапазоны, объединения, условное форматирование,
 макросы) и docx/docm (абзацы, таблицы, картинки, колонтитулы, стили). Файл открывается как zip и только читается.
 
-XML листов разбирается потоково (ElementTree.iterparse), а не регулярными выражениями: порядок атрибутов, inlineStr,
+XML листов разбирается потоково (ElementTree.XMLParser), а не регулярными выражениями: порядок атрибутов, inlineStr,
 пространства имён и экранирование не ломают разбор. Размер каждой читаемой части ограничен — архив-«бомба» не съест память."""
 
 import re
@@ -16,7 +16,6 @@ NS_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 NS_DOC_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 MAX_PART_BYTES = 256 * 1024 * 1024  # потолок распакованного размера одной читаемой части
-MAX_SHARED_STRINGS = 300_000  # сколько общих строк держим в памяти (остальные — по индексу не покажем)
 MAX_CELL_CHARS = 80
 
 
@@ -39,18 +38,44 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _shared_strings(z: zipfile.ZipFile) -> list[str]:
-    if "xl/sharedStrings.xml" not in z.namelist():
-        return []
-    _check_size(z, "xl/sharedStrings.xml")
-    out: list[str] = []
-    with z.open("xl/sharedStrings.xml") as f:
-        for _, el in ET.iterparse(f, events=("end",)):
-            if el.tag == f"{NS_MAIN}si":
-                if len(out) < MAX_SHARED_STRINGS:
-                    out.append("".join(t.text or "" for t in el.iter(f"{NS_MAIN}t"))[:MAX_CELL_CHARS * 2])
-                el.clear()
-    return out
+def _parse(z, path, target):
+    """Подаём XML блоками. Даже при ошибке парсера дескриптор части закрывается сразу."""
+    _check_size(z, path)
+    parser = ET.XMLParser(target=target)
+    with z.open(path) as stream:
+        while block := stream.read(65536):
+            parser.feed(block)
+        parser.close()
+
+
+class _SharedStrings:
+    """Храним только текст, на который ссылаются ячейки предпросмотра всех листов."""
+
+    def __init__(self, refs):
+        self.refs = refs
+        self.index = -1
+        self.cells = None
+        self.in_text = False
+
+    def start(self, tag, attrs):
+        if tag == f"{NS_MAIN}si":
+            self.index += 1
+            self.cells = self.refs.get(self.index)
+            self.value = ""
+        elif tag == f"{NS_MAIN}t":
+            self.in_text = True
+
+    def data(self, text):
+        if self.cells and self.in_text:
+            self.value += text[:MAX_CELL_CHARS - len(self.value)]
+
+    def end(self, tag):
+        if tag == f"{NS_MAIN}t":
+            self.in_text = False
+        elif tag == f"{NS_MAIN}si" and self.cells:
+            for cell in self.cells:
+                cell["value"] = self.value
+            self.cells = None
 
 
 def _sheet_files(z: zipfile.ZipFile) -> list[dict]:
@@ -76,7 +101,7 @@ def _defined_names(z: zipfile.ZipFile) -> list[dict]:
     return out
 
 
-def _cell_value(cell: ET.Element, strings: list[str]):
+def _cell_value(cell: ET.Element):
     """(значение, формула) ячейки <c>: общие и встроенные строки, формульные результаты, числа."""
     kind = cell.get("t", "n")
     v = cell.find(f"{NS_MAIN}v")
@@ -90,7 +115,7 @@ def _cell_value(cell: ET.Element, strings: list[str]):
         if kind == "s":
             try:
                 idx = int(value)
-                value = strings[idx] if idx < len(strings) else f"<shared string #{idx}>"
+                value = idx
             except ValueError:
                 pass
         elif kind == "b":
@@ -99,9 +124,8 @@ def _cell_value(cell: ET.Element, strings: list[str]):
     return value, formula, f is not None
 
 
-def _scan_sheet(z: zipfile.ZipFile, path: str, strings: list[str], peek_rows: int) -> dict:
+def _scan_sheet(z: zipfile.ZipFile, path: str, refs: dict, peek_rows: int) -> dict:
     """Один потоковый проход по листу: размеры, объединения, закрепление, столбцы, условное форматирование, предпросмотр."""
-    _check_size(z, path)
     item: dict = {"xml_kb": round(z.getinfo(path).file_size / 1024)}
     merges: list[str] = []
     merge_count = 0
@@ -112,71 +136,98 @@ def _scan_sheet(z: zipfile.ZipFile, path: str, strings: list[str], peek_rows: in
     flags = {"autofilter": False, "drawing": False, "legacy": False}
     peek: list[dict] = []
     current_cf: str | None = None
-    with z.open(path) as f:
-        for event, el in ET.iterparse(f, events=("start", "end")):
-            name = _local(el.tag)
-            if event == "start":
-                if name == "dimension":
-                    item["dimension"] = el.get("ref")
-                elif name == "pane":
-                    item["freeze"] = {k: el.get(k) for k in ("xSplit", "ySplit", "topLeftCell", "state") if el.get(k) is not None}
-                elif name == "sheetView" and el.get("zoomScale") and "zoom" not in item:
-                    item["zoom"] = int(el.get("zoomScale"))
-                elif name == "conditionalFormatting":
-                    current_cf = el.get("sqref")
-                elif name == "autoFilter":
-                    flags["autofilter"] = True
-                elif name == "drawing":
-                    flags["drawing"] = True
-                elif name == "legacyDrawing":
-                    flags["legacy"] = True
-                continue
-            # event == "end"
-            if name == "c":
-                continue  # обрабатывается при закрытии строки, пока дочерние элементы целы
+
+    class Sheet:
+        # После предпросмотра не создаём дерево для остальных ячеек и строк.
+        builder = None
+
+        def start(self, tag, attrs):
+            nonlocal current_cf, formulas, rows, cols_defined, merge_count, cf_count, validations, hyperlinks, tables
+            name = _local(tag)
             if name == "f":
                 formulas += 1
-            elif name == "row":
+            if self.builder is not None:
+                self.builder.start(tag, attrs)
+                return
+            if name == "row":
                 rows += 1
                 if len(peek) < peek_rows:
-                    cells = []
-                    for c in el.findall(f"{NS_MAIN}c"):
-                        value, formula, has_formula = _cell_value(c, strings)
-                        if value is None and not has_formula:
-                            continue
-                        entry = {"cell": c.get("r"), "value": value[:MAX_CELL_CHARS] if isinstance(value, str) else value}
-                        if has_formula:
-                            entry["formula"] = (formula or "")[:100]
-                        cells.append(entry)
-                        if len(cells) >= 25:
-                            break
-                    if cells:
-                        peek.append({"row": int(el.get("r") or rows), "cells": cells})
-                el.clear()
+                    self.builder = ET.TreeBuilder()
+                    self.builder.start(tag, attrs)
+            elif name == "dimension":
+                item["dimension"] = attrs.get("ref")
+            elif name == "pane":
+                item["freeze"] = {k: attrs[k] for k in ("xSplit", "ySplit", "topLeftCell", "state") if k in attrs}
+            elif name == "sheetView" and attrs.get("zoomScale") and "zoom" not in item:
+                item["zoom"] = int(attrs["zoomScale"])
+            elif name == "conditionalFormatting":
+                current_cf = attrs.get("sqref")
+            elif name == "autoFilter":
+                flags["autofilter"] = True
+            elif name == "drawing":
+                flags["drawing"] = True
+            elif name == "legacyDrawing":
+                flags["legacy"] = True
             elif name == "mergeCell":
                 merge_count += 1
                 if len(merges) < 20:
-                    merges.append(el.get("ref"))
+                    merges.append(attrs.get("ref"))
             elif name == "col":
                 cols_defined += 1
-                if el.get("hidden") in ("1", "true"):
-                    hidden_cols.append(f"{el.get('min')}-{el.get('max')}")
+                if attrs.get("hidden") in ("1", "true"):
+                    hidden_cols.append(f"{attrs.get('min')}-{attrs.get('max')}")
             elif name == "cfRule":
                 cf_count += 1
                 if len(cf_rules) < 30:
-                    formula_el = el.find(f"{NS_MAIN}formula")
-                    cf_rules.append({
-                        "applies_to": current_cf, "type": el.get("type"), "priority": el.get("priority"),
-                        "formula": formula_el.text if formula_el is not None else None,
-                    })
-            elif name == "conditionalFormatting":
-                current_cf = None
+                    self.builder = ET.TreeBuilder()
+                    self.builder.start(tag, attrs)
             elif name == "dataValidation":
                 validations += 1
             elif name == "hyperlink":
                 hyperlinks += 1
             elif name == "tablePart":
                 tables += 1
+
+        def data(self, text):
+            if self.builder is not None:
+                self.builder.data(text)
+
+        def end(self, tag):
+            nonlocal current_cf
+            if self.builder is None:
+                if current_cf is not None and _local(tag) == "conditionalFormatting":
+                    current_cf = None
+                return
+            el = self.builder.end(tag)
+            name = _local(tag)
+            if name == "cfRule":
+                formula_el = el.find(f"{NS_MAIN}formula")
+                cf_rules.append({
+                    "applies_to": current_cf, "type": el.get("type"), "priority": el.get("priority"),
+                    "formula": formula_el.text if formula_el is not None else None,
+                })
+            elif name == "row":
+                cells = []
+                for c in el.findall(f"{NS_MAIN}c"):
+                    value, formula, has_formula = _cell_value(c)
+                    if value is None and not has_formula:
+                        continue
+                    entry = {"cell": c.get("r"), "value": value[:MAX_CELL_CHARS] if isinstance(value, str) else value}
+                    if isinstance(value, int):
+                        refs.setdefault(value, []).append(entry)
+                        entry["value"] = f"<shared string #{value}>"
+                    if has_formula:
+                        entry["formula"] = (formula or "")[:100]
+                    cells.append(entry)
+                    if len(cells) >= 25:
+                        break
+                if cells:
+                    peek.append({"row": int(el.get("r") or rows), "cells": cells})
+            else:
+                return
+            self.builder = None
+
+    _parse(z, path, Sheet())
     item.setdefault("dimension", None)
     item.update({
         "rows_with_cells": rows, "formula_cells": formulas, "merged_ranges": {"count": merge_count, "examples": merges},
@@ -193,7 +244,7 @@ def inspect_xlsx(path: str, peek_rows: int = 6, include_vba_source: bool = False
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
         info: dict = {"kind": "excel", "path": path, "parts": len(names), "has_vba": "xl/vbaProject.bin" in names}
-        strings = _shared_strings(z)
+        refs: dict[int, list[dict]] = {}
         info["defined_names"] = _defined_names(z)
         sheets = []
         for s in _sheet_files(z):
@@ -201,10 +252,12 @@ def inspect_xlsx(path: str, peek_rows: int = 6, include_vba_source: bool = False
                 continue
             item = {"name": s["name"], "state": s["state"]}
             try:
-                item.update(_scan_sheet(z, s["path"], strings, min(int(peek_rows), 20)))
+                item.update(_scan_sheet(z, s["path"], refs, max(0, min(int(peek_rows), 20))))
             except ToolError as exc:
                 item["skipped"] = str(exc)
             sheets.append(item)
+        if refs and "xl/sharedStrings.xml" in names:
+            _parse(z, "xl/sharedStrings.xml", _SharedStrings(refs))
         info["sheets"] = sheets
         info["parts_of_interest"] = {
             "charts": len([n for n in names if n.startswith("xl/charts/chart")]),
@@ -230,39 +283,72 @@ def inspect_xlsx(path: str, peek_rows: int = 6, include_vba_source: bool = False
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
-def _wval(el: ET.Element) -> str | None:
-    """Значение атрибута w:val при любом префиксе пространства имён."""
-    return el.get(f"{{{W_NS}}}val")
+_PLACEHOLDER = re.compile(r"\{\{([^{}<]*)\}\}")
+
+
+def _markers(text: str, placeholders: set[str]) -> str:
+    """Только возможное начало маркера переходит в следующий абзац, вместе с разделителем."""
+    for match in _PLACEHOLDER.finditer(text):
+        name = match[1].strip()
+        if 1 <= len(name) <= 60:
+            placeholders.add(name)
+    tail = text.rpartition("{{")[2].lstrip()
+    if any(c in tail for c in "{}<") or len(tail.rstrip()) > 60:
+        return ""
+    # Пробелы после 60-го знака допустимы только перед закрывающими скобками.
+    return "{{" + (tail + "\n")[:61]
 
 
 def _scan_document(z: zipfile.ZipFile, peek_paragraphs: int) -> dict:
-    """Один потоковый проход по word/document.xml: считаем по локальным именам {пространство имён}p/tbl/…, а не по префиксу `w:`."""
-    _check_size(z, "word/document.xml")
+    """Учитываем вложенные абзацы (текстовые поля), не накапливая дерево документа."""
+    ns = f"{{{W_NS}}}"
     counts = {"p": 0, "tbl": 0, "sectPr": 0, "field": 0, "ins": 0, "del": 0}
     styles: dict[str, int] = {}
     peek: list[dict] = []
-    texts: list[str] = []
-    with z.open("word/document.xml") as f:
-        for _, el in ET.iterparse(f, events=("end",)):
-            if el.tag.startswith(f"{{{W_NS}}}"):
-                name = el.tag.rsplit("}", 1)[-1]
-                if name == "p":
-                    counts["p"] += 1
-                    text = "".join(t.text or "" for t in el.iter(f"{{{W_NS}}}t"))
-                    if text:
-                        texts.append(text)
-                    ps = el.find(f"{{{W_NS}}}pPr/{{{W_NS}}}pStyle")
-                    style = _wval(ps) if ps is not None else None
-                    if style:
-                        styles[style] = styles.get(style, 0) + 1
-                    if text.strip() and len(peek) < peek_paragraphs:
-                        peek.append({"style": style, "text": text[:120]})
-                    el.clear()  # абзац обработан — не держим дерево большого документа в памяти
-                elif name in ("tbl", "sectPr", "ins", "del"):
-                    counts[name] += 1
-                elif name in ("fldSimple", "instrText"):
-                    counts["field"] += 1
-    return {"counts": counts, "styles": styles, "peek": peek, "text": "\n".join(texts)}
+    placeholders: set[str] = set()
+    paragraphs = []
+
+    class Document:
+        in_text = False
+        pending = ""
+
+        def start(self, tag, attrs):
+            if not tag.startswith(ns):
+                return
+            name = tag[len(ns):]
+            if name == "p":
+                paragraphs.append({"style": None, "parts": []})
+            elif name == "pStyle" and paragraphs:
+                paragraphs[-1]["style"] = attrs.get(ns + "val")
+            elif name == "t":
+                self.in_text = True
+            elif name in ("tbl", "sectPr", "ins", "del"):
+                counts[name] += 1
+            elif name in ("fldSimple", "instrText"):
+                counts["field"] += 1
+
+        def data(self, text):
+            if self.in_text and paragraphs:
+                paragraphs[-1]["parts"].append(text)
+
+        def end(self, tag):
+            if tag == ns + "t":
+                self.in_text = False
+            elif tag == ns + "p":
+                counts["p"] += 1
+                paragraph = paragraphs.pop()
+                style = paragraph["style"]
+                if style:
+                    styles[style] = styles.get(style, 0) + 1
+                text = "".join(paragraph["parts"])
+                if len(peek) < peek_paragraphs and text.strip():
+                    peek.append({"style": style, "text": text[:120]})
+                if text and (self.pending or "{{" in text):
+                    self.pending = _markers(self.pending + text, placeholders)
+
+
+    _parse(z, "word/document.xml", Document())
+    return {"counts": counts, "styles": styles, "peek": peek, "placeholders": sorted(placeholders)}
 
 
 def inspect_docx(path: str, peek_paragraphs: int = 8, include_vba_source: bool = False, vba_module: str = "") -> dict:
@@ -279,17 +365,18 @@ def inspect_docx(path: str, peek_paragraphs: int = 8, include_vba_source: bool =
         info["tracked_changes"] = {"insertions": counts["ins"], "deletions": counts["del"]}
         info["headers"] = len([n for n in names if n.startswith("word/header")])
         info["footers"] = len([n for n in names if n.startswith("word/footer")])
-        comments = 0
+        info["comments"] = 0
         if "word/comments.xml" in names:
-            _check_size(z, "word/comments.xml")
-            with z.open("word/comments.xml") as f:
-                comments = sum(1 for _, el in ET.iterparse(f, events=("end",)) if el.tag == f"{{{W_NS}}}comment")
-        info["comments"] = comments
+            class Comments:
+                def start(self, tag, attrs):
+                    if tag == f"{{{W_NS}}}comment":
+                        info["comments"] += 1
+
+            _parse(z, "word/comments.xml", Comments())
         info["paragraph_styles_used"] = dict(sorted(scan["styles"].items(), key=lambda kv: -kv[1])[:20])
         info["peek"] = scan["peek"]
-        placeholders = sorted(set(re.findall(r"\{\{\s*([^{}<]{1,60}?)\s*\}\}", scan["text"])))
-        if placeholders:
-            info["placeholders"] = placeholders
+        if scan["placeholders"]:
+            info["placeholders"] = scan["placeholders"]
         if info["has_vba"]:
             info["vba"] = read_vba_project(_read_part(z, "word/vbaProject.bin"), include_vba_source, vba_module)
     return info

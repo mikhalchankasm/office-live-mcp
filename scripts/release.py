@@ -13,7 +13,7 @@ from pathlib import Path
 
 STEPS = ("preflight", "version-pr", "push-pr", "pr-checks", "merge", "tag", "tag-ci", "assets", "evidence")
 PLAN = ("preflight: clean tree, fetch origin --tags, unused version/tag, Unreleased, green main CI",
-        "version-pr: branch from origin/main, update versions and CHANGELOG, commit with co-author",
+        "version-pr: branch from origin/main, update versions and CHANGELOG, commit",
         "push-pr: push release branch and create PR with changelog notes",
         "pr-checks: poll every 30 seconds, stop on red checks or after 30 minutes",
         "merge: squash PR with --match-head-commit and record merge SHA",
@@ -23,7 +23,7 @@ PLAN = ("preflight: clean tree, fetch origin --tags, unused version/tag, Unrelea
         "evidence: finalize logs and evidence.json")
 FILES = ("pyproject.toml", "office_live/__init__.py", "CHANGELOG.md")
 PATTERNS = (r'(?m)^version = "([^"]+)"$', r'(?m)^__version__ = "([^"]+)"$')
-FOOTER = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+FOOTER = "Prepared with `scripts/release.py`."
 
 
 class Stop(RuntimeError):
@@ -180,8 +180,7 @@ class Release:
         for name, text in zip(FILES, updated, strict=True):
             (self.root / name).write_text(text, encoding="utf-8")
         self.cmd("git", "add", "--", *FILES, mutate=True)
-        self.cmd("git", "commit", "-m", f"chore(release): {self.args.version}", "-m",
-                 "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>", mutate=True)
+        self.cmd("git", "commit", "-m", f"chore(release): {self.args.version}", mutate=True)
         self.data["head_sha"] = self.cmd("git", "rev-parse", "HEAD")
 
     def publish_pr(self):

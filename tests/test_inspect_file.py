@@ -114,3 +114,73 @@ def test_docx_paragraphs_tables_and_placeholders(tmp_path):
     info = inspect_file.inspect_docx(str(path))
     assert info["tables"] == 1 and info["paragraphs"] == 3 and info["placeholders"] == ["Name"]
     assert info["peek"][0] == {"style": "Heading1", "text": "Title"} and info["sections"] == 1
+
+
+def test_late_shared_strings_on_multiple_sheets_and_inline_lookalikes(tmp_path):
+    path = tmp_path / "late.xlsx"
+    cells = ('<c r="A1" t="s"><v>349999</v></c><c r="B1" t="s"><v>350000</v></c>'
+             '<c r="C1" t="inlineStr"><is><t>&lt;shared string #349999&gt;</t></is></c>')
+    sheet = f'<worksheet xmlns="{MAIN}"><sheetData><row>{cells}</row><row><c><f>1+1</f></c></row></sheetData></worksheet>'
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/workbook.xml", WORKBOOK)
+        z.writestr("xl/_rels/workbook.xml.rels", RELS)
+        for i in (1, 2):
+            z.writestr(f"xl/worksheets/sheet{i}.xml", sheet)
+        z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{MAIN}">' + '<si/>' * 349999 + '<si><r><t>record-</t></r><r><t>349999</t></r></si></sst>')
+    result = inspect_file.inspect_xlsx(str(path), 1)
+    assert len(result["sheets"]) == 2
+    for item in result["sheets"]:
+        assert [c["value"] for c in item["peek"][0]["cells"]] == ["record-349999", "<shared string #350000>", "<shared string #349999>"]
+        assert item["rows_with_cells"] == 2 and item["formula_cells"] == 1
+
+
+def test_disabled_preview_does_not_read_shared_strings(tmp_path, monkeypatch):
+    path = make_xlsx(tmp_path / "metadata.xlsx")
+    original = zipfile.ZipFile.open
+
+    def watch(self, name, *args, **kwargs):
+        assert name != "xl/sharedStrings.xml"
+        return original(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", watch)
+    assert inspect_file.inspect_xlsx(path, 0)["sheets"][0]["formula_cells"] == 3
+
+
+def test_streamed_paragraphs_keep_only_preview_styles_and_markers(tmp_path):
+    from office_live.templates import office_inspect_file
+
+    path = tmp_path / "large.docx"
+    body = ('<w:p><w:r><w:t>data</w:t></w:r></w:p>' * 10000 +
+            '<w:p><w:r><w:t>{{Na</w:t><w:t>me}} {{two</w:t></w:r></w:p>'
+            '<w:p><w:r><w:t>lines}} {{ Name }}</w:t></w:r></w:p>')
+    ns = inspect_file.W_NS
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f'<w:document xmlns:w="{ns}"><w:body>{body}</w:body></w:document>')
+        z.writestr("word/comments.xml", f'<w:comments xmlns:w="{ns}"><w:comment/><w:comment/></w:comments>')
+    with zipfile.ZipFile(path) as z:
+        assert "text" not in inspect_file._scan_document(z, 0)
+    result = office_inspect_file(path=str(path), peek_rows=0)
+    assert result["paragraphs"] == 10002 and result["comments"] == 2 and result["peek"] == []
+    assert result["placeholders"] == ["Name", "two\nlines"]
+
+
+@pytest.mark.parametrize("kind", ["xlsx", "docx"])
+@pytest.mark.parametrize("broken", [True, False])
+def test_exclusive_reopen_even_with_parse_error_alive(tmp_path, kind, broken):
+    import win32file
+
+    path = tmp_path / ("exclusive." + kind)
+    if kind == "xlsx":
+        make_xlsx(path, "<bad>" if broken else SHEET1)
+        inspect = inspect_file.inspect_xlsx
+    else:
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("word/document.xml", "<bad>" if broken else "<document/>")
+        inspect = inspect_file.inspect_docx
+    if broken:
+        with pytest.raises(inspect_file.ET.ParseError) as error:
+            inspect(str(path))
+        assert error.value
+    else:
+        inspect(str(path))
+    win32file.CreateFile(str(path), win32file.GENERIC_READ, 0, None, win32file.OPEN_EXISTING, 0, None).Close()

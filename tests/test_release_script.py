@@ -116,6 +116,8 @@ def test_sequence_and_edits(fake, capsys):
     directory = root / "artifacts/release/v0.4.7"
     assert len(list(directory.glob("*.log"))) == 9
     assert (directory / "pr-body.md").read_text(encoding="utf-8").rstrip().endswith(r.FOOTER)
+    assert [c for c in calls if c[:2] == ["git", "commit"]] == [["git", "commit", "-m", "chore(release): 0.4.7"]]
+    assert r.FOOTER == "Prepared with `scripts/release.py`."
     assert len(json.loads((directory / "evidence.json").read_text(encoding="utf-8"))["steps"]) == 9
 
 

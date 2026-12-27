@@ -356,7 +356,11 @@ def word_close_document(document: str, save: bool = False, discard: bool = False
             if not doc.Path:
                 raise ToolError(f"{name} has never been saved; use word_save_as first or pass discard=true.")
             check_path(doc.FullName, "write")  # зона доступа и запретные каталоги — и для сохранения уже открытого документа
+            if doc.ReadOnly:
+                raise ToolError(f"{name} is open read-only; use word_save_as to write a copy.")
             doc.Save()
+            if not doc.Saved:
+                raise ToolError(f"{name} still has unsaved changes after Save(); the document was left open. Use word_save_as to write a copy.")
             saved_first = True
         elif not discard:
             raise ToolError(f"{name} has unsaved changes. Pass save=true to save them or discard=true to drop them.")

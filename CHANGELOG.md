@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Word and Excel keep the document open if a requested save leaves unsaved changes. Save-on-close refuses dirty read-only files.
+- `office_inspect_file` streams large Word documents and Excel sheets with less memory, resolves preview strings beyond index 299999 and respects `peek_rows=0` in both formats.
+
 ## 0.6.0 — 2026-10-31
 
 Word batch replace, paragraph shading and borders, untracked fragment edits, revert to the saved file.

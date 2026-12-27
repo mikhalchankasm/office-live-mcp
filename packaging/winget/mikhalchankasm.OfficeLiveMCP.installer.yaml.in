@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: mikhalchankasm.OfficeLiveMCP
+PackageVersion: PACKAGE_VERSION
+MinimumOSVersion: 10.0.0.0
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+ExpectedReturnCodes:
+- InstallerReturnCode: 7
+  ReturnResponse: packageInUse
+ReleaseDate: RELEASE_DATE
+AppsAndFeaturesEntries:
+- DisplayName: Office Live MCP version PACKAGE_VERSION
+  Publisher: mikhalchankasm
+  ProductCode: '{47C3867B-C095-4C76-AACD-DA6A268CF854}_is1'
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/mikhalchankasm/office-live-mcp/releases/download/vPACKAGE_VERSION/office-live-mcp-PACKAGE_VERSION-setup.exe
+  InstallerSha256: SETUP_SHA256
+ManifestType: installer
+ManifestVersion: 1.28.0

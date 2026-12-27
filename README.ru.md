@@ -41,7 +41,8 @@ https://github.com/user-attachments/assets/b5911b0d-fa66-4d23-a888-ed7adeeeea07
 </p>
 
 <p align="center">
-  <b>Работает с</b>&nbsp; Claude Code · Claude Desktop · Cursor · Codex CLI · ZCode · VS Code<br>
+  <b>Работает с</b>&nbsp; Claude Code · Claude Desktop · Cursor · OpenAI Codex · ZCode · GitHub Copilot (VS Code / CLI)<br>
+  Google Antigravity · LM Studio · OpenCode · Cline (CLI / VS Code) · OpenClaw (Windows)<br>
   <sub>и другими MCP-клиентами</sub>
 </p>
 

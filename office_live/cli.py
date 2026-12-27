@@ -191,12 +191,22 @@ CLIENT_LABELS = {
     "claude-code": "Claude Code",
     "claude-desktop": "Claude Desktop",
     "cursor": "Cursor",
-    "codex": "Codex CLI",
+    "codex": "OpenAI Codex (App / CLI / IDE)",
     "zcode": "ZCode",
-    "vscode": "VS Code (в текущей папке)",
+    "copilot": "GitHub Copilot (VS Code / CLI)",
+    "antigravity": "Google Antigravity",
+    "lmstudio": "LM Studio",
+    "opencode": "OpenCode",
+    "cline": "Cline CLI",
+    "cline-vscode": "Cline (VS Code)",
+    "openclaw": "OpenClaw (Windows)",
+    "vscode": "VS Code (.vscode/mcp.json)",
 }
 _JSON_TARGETS = {  # клиент -> (путь относительно home/appdata, ключи до словаря серверов, нужен ли "type": "stdio")
     "claude-desktop": ("appdata", ("Claude", "claude_desktop_config.json"), ["mcpServers"], False),
+    "antigravity": ("home", (".gemini", "config", "mcp_config.json"), ["mcpServers"], False),
+    "lmstudio": ("home", (".lmstudio", "mcp.json"), ["mcpServers"], False),
+    "cline-vscode": ("appdata", ("Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json"), ["mcpServers"], False),
     "cursor": ("home", (".cursor", "mcp.json"), ["mcpServers"], False),
     "zcode": ("home", (".zcode", "cli", "config.json"), ["mcp", "servers"], False),
 }
@@ -209,6 +219,22 @@ def _appdata() -> Path:
 def _json_target(client: str) -> tuple[Path | None, list[str], bool]:
     if client == "vscode":
         return Path.cwd() / ".vscode" / "mcp.json", ["servers"], True
+    home = Path.home()
+    if client == "copilot":
+        return Path(os.getenv("COPILOT_HOME") or home / ".copilot") / "mcp-config.json", ["mcpServers"], True
+    if client == "cline":
+        path = os.getenv("CLINE_MCP_SETTINGS_PATH") or home / ".cline/data/settings/cline_mcp_settings.json"
+        return Path(path), ["mcpServers"], False
+    if client == "opencode":
+        folder = Path(os.getenv("XDG_CONFIG_HOME") or home / ".config") / "opencode"
+        path = folder / "opencode.jsonc"
+        return path if path.is_file() else folder / "opencode.json", ["mcp"], False
+    if client == "openclaw":
+        profile = os.getenv("OPENCLAW_PROFILE", "")
+        name = ".openclaw" if profile in ("", "default") else ".openclaw-" + profile
+        root = Path(os.getenv("OPENCLAW_STATE_DIR") or Path(os.getenv("OPENCLAW_HOME") or home) / name)
+        path = Path(os.getenv("OPENCLAW_CONFIG_PATH") or root / "openclaw.json")
+        return path.expanduser(), ["mcp", "servers"], False
     base, parts, keys, typed = _JSON_TARGETS[client]
     root = _appdata() if base == "appdata" else Path.home()
     return root.joinpath(*parts), keys, typed
@@ -380,6 +406,8 @@ def config_cmd(args, server=None) -> int:
             reg.configure(spec, explicit, ns.reset, ns.full, ns.force, ns.dry_run, server)
         elif not ns.quiet:
             entry = _json_server_entry(explicit, spec["typed"])
+            if ns.client == "copilot":
+                entry["tools"] = ["*"]
             print(reg.render(spec, "", {}, entry))
         return 0
     except (OSError, ValueError) as exc:
@@ -397,6 +425,7 @@ def _detect_clients() -> dict[str, bool]:
         "cursor": (Path.home() / ".cursor").exists(),
         "codex": Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").exists(),
         "zcode": (Path.home() / ".zcode" / "cli").exists(),
+        **{c: _json_target(c)[0].parent.is_dir() for c in ("copilot", "antigravity", "lmstudio", "opencode", "cline", "cline-vscode", "openclaw")},
         "vscode": False,  # конфиг VS Code лежит в папке проекта — только по явному запросу
     }
 
@@ -458,7 +487,7 @@ def setup_cmd(args, server=None) -> int:
 
 def _setup_cmd(args, server=None) -> int:
     p = argparse.ArgumentParser(prog="office-live-mcp setup", description="Подключить сервер к ИИ-агентам на этом компьютере (диалог).")
-    p.add_argument("--clients", default=None, help="claude-code,claude-desktop,cursor,codex,zcode,vscode | detected | all | none")
+    p.add_argument("--clients", default=None, help=",".join(CLIENT_LABELS) + " | detected | all | none")
     link_flags = p.add_mutually_exclusive_group()
     link_flags.add_argument("--links", dest="links", action="store_true", default=None, help="зарегистрировать officelive:// для этой установки")
     link_flags.add_argument("--no-links", dest="links", action="store_false", help="удалить свою регистрацию officelive://")
@@ -534,6 +563,18 @@ def _setup_cmd(args, server=None) -> int:
             print(f"Ошибка в --clients: {exc}", file=sys.stderr)
             return 2
 
+    project = ""
+    if interactive and not ns.remove and selected:
+        if "vscode" in selected and not (ns.scope or ns.config or ns.project):
+            project = _ask("Папка проекта для .vscode/mcp.json: ").strip('"')
+            if not project or not Path(project).is_dir():
+                print("Нужна существующая папка проекта.", file=sys.stderr)
+                return 2
+        if not ns.toolsets:
+            ns.toolsets = _ask("Инструменты [Enter — сохранить]: all / core / excel / word: ").lower()
+            if ns.toolsets and ns.toolsets not in {"all", "core", "excel", "word"}:
+                print("Неизвестный набор инструментов.", file=sys.stderr)
+                return 2
     if ns.config and len(selected) != 1:
         print("--config требует ровно одного клиента в --clients.", file=sys.stderr)
         return 2
@@ -554,7 +595,7 @@ def _setup_cmd(args, server=None) -> int:
     still_connected = []
     print()
     for client in selected:
-        label = CLIENT_LABELS[client]
+        label = CLIENT_LABELS.get(client, client)
         if ns.remove:
             try:
                 ok, message = _remove_client(client, scope=ns.scope, project=ns.project, config=ns.config, dry_run=ns.dry_run)
@@ -566,6 +607,8 @@ def _setup_cmd(args, server=None) -> int:
                 still_connected.append(label)
             continue
         extra = ["--quiet"]
+        if client == "vscode" and project:
+            extra += ["--scope", "project", "--project", project]
         for flag, value in (("--scope", ns.scope), ("--project", ns.project), ("--config", ns.config)):
             if value:
                 extra += [flag, value]

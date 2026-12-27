@@ -45,7 +45,10 @@
    Отметьте новых или снимите отметку, чтобы отключить агента во всех учтённых областях.
    «Полный доступ» / «Только чтение» действуют **только для добавляемых агентов**. Существующие сохраняют настройки.
    Начальный режим — общий режим подключённых агентов; при разных режимах или отсутствии подключений — полный.
-   VS Code не показывается: его проект выбирается через консольный мастер.
+   Если новый клиент уже подключён вручную или через generic, он помечен «подключён отдельно». Его настройки мастер сохраняет.
+   Для новых подключений выберите все инструменты, основные (core), Excel или Word. Пункт «Другой MCP-клиент»
+   показывает JSON на последнем экране. Скопируйте запись в существующий mcpServers вручную.
+   Для Copilot в VS Code и CLI достаточно одной отметки. Консольный мастер отдельно спрашивает папку для .vscode/mcp.json.
 5. Результат подключения и финиш. Ошибка настройки не откатывает файлы: показаны проблемы и способ повторить подключение.
    **Перезапустите агентов** и попросите: «покажи, какие книги открыты в Excel».
 
@@ -69,6 +72,7 @@
 | `/CLIENTS=codex,zcode` | Добавить отмеченных, снять неотмеченных из списка мастера; настройки уже подключённых сохранить |
 | `/CLIENTS=detected` | Подключить всех найденных поддерживаемых агентов; сохранить уже подключённых, в том числе не обнаруженных автоматически |
 | `/CLIENTS=none` | Не подключать никого, снять существующие регистрации агентов из списка мастера |
+| /TOOLSETS=all, core, excel или word | Набор для новых подключений. По умолчанию all |
 | `/ACCESS=full` или `readonly` | Доступ только для добавляемых агентов; по умолчанию `full` |
 | `/LOG="D:\setup.log"` | Явный файл журнала; без параметра setup создаёт журнал в `%TEMP%` |
 
@@ -80,7 +84,8 @@
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/mikhalchankasm/office-live-mcp/main/scripts/update.ps1))) -Clients detected
 ```
 
-Идентификаторы агентов: `claude-code`, `claude-desktop`, `cursor`, `codex`, `zcode`. VS Code и другие не показанные в мастере
+Идентификаторы агентов: `claude-code`, `claude-desktop`, `cursor`, `codex`, `zcode`. Также доступны copilot, antigravity, lmstudio, opencode,
+cline, cline-vscode, openclaw. Проектный vscode и другие не показанные в мастере
 клиенты сохраняются при любом выборе. `postinstall --clients keep` (внутренняя команда) ничего не добавляет и не снимает.
 Команда `clients --json` только читает обнаружение и учёт текущей установки. Для старых установок без ledger она также
 читает известные пользовательские пути и отмечает записи с точной командой своего EXE; state при этом не меняется.
@@ -158,13 +163,23 @@ install.cmd --dry-run --yes --clients none
 | Claude Code | `%USERPROFILE%\.claude.json`, `mcpServers` | `.mcp.json`, `mcpServers` |
 | Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` | не поддерживается; понятный отказ |
 | Cursor | `%USERPROFILE%\.cursor\mcp.json` | `.cursor\mcp.json` |
+| GitHub Copilot (VS Code и CLI) | %COPILOT_HOME%\mcp-config.json, иначе %USERPROFILE%\.copilot\mcp-config.json | — |
+| Google Antigravity | %USERPROFILE%\.gemini\config\mcp_config.json | — |
+| LM Studio | %USERPROFILE%\.lmstudio\mcp.json | — |
+| OpenCode | %USERPROFILE%\.config\opencode\opencode.json или существующий opencode.jsonc, учитывается XDG_CONFIG_HOME | — |
+| Cline CLI | %USERPROFILE%\.cline\data\settings\cline_mcp_settings.json или CLINE_MCP_SETTINGS_PATH | — |
+| Cline в VS Code | %APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json | — |
+| OpenClaw на Windows | %USERPROFILE%\.openclaw\openclaw.json или OPENCLAW_CONFIG_PATH, mcp.servers | — |
 | VS Code | автоматический выбор пользовательского профиля не поддерживается; используйте `--config` | `.vscode\mcp.json`, `servers`, `type: stdio` |
 
 Нестандартная область `custom` поддерживается для всех перечисленных форматов. Для совместимости `setup --clients vscode`
 без области использует текущий проект; предпочтителен явный `--scope project --project DIR`.
 Старое `config claude-code --scope local` сохранено (частная запись проекта внутри `.claude.json`, в state учитывается как
 `project` вместе с точными ключами). `setup` предоставляет только `user` и `project`.
-JSON с комментариями/завершающими запятыми (JSONC) не переписывается: преобразуйте в обычный JSON вручную.
+Поддерживается JSONC с комментариями и завершающими запятыми. При повторяющихся ключах или расширениях JSON5
+(ключи без кавычек, одинарные кавычки) файл остаётся нетронутым. Для OpenClaw с таким файлом перенесите запись
+из примера JSON в mcp.servers вручную. Удалённая среда и WSL не используют профиль Windows автоматически.
+Новые форматы проверены на временных профилях. После перезапуска проверьте статус сервера в самом агенте.
 
 Пути и форматы сверены с официальной документацией:
 [Codex MCP](https://developers.openai.com/codex/mcp/),

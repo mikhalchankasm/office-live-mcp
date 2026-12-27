@@ -244,3 +244,73 @@ def test_clients_corrupt_ledger_returns_json_failure(copied, capsys):
     write_state({"schema": 123, "root": "", "registrations": []})
     assert cli.run("clients", ["--json"]) == 1
     assert json.loads(capsys.readouterr().out)["problems"]
+
+
+NEW_CLIENTS = {"copilot", "antigravity", "lmstudio", "opencode", "cline", "cline-vscode", "openclaw"}
+
+
+def test_new_profiles_lifecycle(copied, capsys):
+    assert NEW_CLIENTS <= set(installer.WIZARD_CLIENTS)
+    other = '"other": {"command": "keep", "url": "https://host/a,}/*"}'
+    for client in NEW_CLIENTS:
+        spec = reg.target(client)
+        path = Path(spec["path"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = "{" + other + "}"
+        for key in reversed(spec["keys"]):
+            text = '{"' + key + '": ' + text + '}'
+        path.write_text(text, encoding="utf8")
+    result = post(capsys, "--clients", ",".join(sorted(NEW_CLIENTS)), "--access", "readonly", "--toolsets", "core", "--snippet")
+    assert set(result["added"]) == NEW_CLIENTS
+    env = {"OFFICE_LIVE_MODE": "readonly", "OFFICE_LIVE_TOOLSETS": "core"}
+    expected = {"command": sys.executable, "args": [], "env": env}
+    assert json.loads(result["snippet"]) == {"mcpServers": {"office-live": expected}}
+    for client in NEW_CLIENTS:
+        spec = reg.target(client)
+        data = json.loads(Path(spec["path"]).read_text(encoding="utf8"))
+        if client == "opencode":
+            assert data["mcp"]["office-live"] == {"type": "local", "command": [sys.executable], "environment": env}
+        elif client == "openclaw":
+            assert data["mcp"]["servers"]["office-live"] == expected
+        else:
+            extra = {"type": "stdio", "tools": ["*"]} if client == "copilot" else {}
+            assert data["mcpServers"]["office-live"] == {**expected, **extra}
+    assert installer.clients_info()["access"] == "readonly"
+    assert set(post(capsys, "--clients", "none")["removed"]) == NEW_CLIENTS
+    for client in NEW_CLIENTS:
+        text = Path(reg.target(client)["path"]).read_text(encoding="utf8")
+        assert other in text and "office-live" not in text
+
+
+def test_invalid_profile_isolated(copied, capsys):
+    path = Path(reg.target("openclaw")["path"])
+    path.parent.mkdir(parents=True)
+    path.write_text("{unquoted: 'json5'}")
+    assert {client["id"] for client in installer.clients_info()["clients"]} >= NEW_CLIENTS
+    result = post(capsys, "--clients", "copilot,openclaw", expected=1)
+    assert result["added"] == ["copilot"]
+    assert path.read_text() == "{unquoted: 'json5'}"
+    # The unrelated JSON5 profile must not prevent removing the recorded client.
+    capsys.readouterr()
+    assert install.uninstall_cmd(["--target", str(copied), "--keep-files", "--yes", "--json"]) == 0
+    assert path.read_text() == "{unquoted: 'json5'}"
+
+
+@pytest.mark.parametrize("generic", [False, True])
+def test_wizard_never_takes_over_existing_profiles(copied, capsys, generic):
+    spec = reg.target("lmstudio")
+    path = Path(spec["path"])
+    env = {"OFFICE_LIVE_TOOLSETS": "excel"}
+    if generic:
+        reg.configure(reg.target("generic", config=str(path)), env)
+    else:
+        path.parent.mkdir(parents=True)
+        path.write_text(reg.render(spec, "", {}, cli._json_server_entry(env)), encoding="utf8")
+    before = path.read_bytes(), read_state()["registrations"]
+    info = next(c for c in installer.clients_info()["clients"] if c["id"] == "lmstudio")
+    assert info["manual"] and not info["registered"]
+    capsys.readouterr()
+    result = post(capsys, "--clients", "lmstudio", "--access", "readonly", "--toolsets", "word")
+    assert not result["added"] and "lmstudio" in result["kept"]
+    assert not post(capsys, "--clients", "none")["removed"]
+    assert (path.read_bytes(), read_state()["registrations"]) == before

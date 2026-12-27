@@ -179,7 +179,7 @@ def test_remove_reports_failures_and_continues_other_clients(fake_home, monkeypa
     monkeypatch.setattr(cli, "_remove_client", remove)
     assert cli.setup_cmd(["--remove", "--yes", "--clients", "cursor,codex,zcode"]) == 1
     assert seen == ["cursor", "codex", "zcode"]
-    assert "Cursor, Codex CLI" in capsys.readouterr().out
+    assert "Cursor, OpenAI Codex (App / CLI / IDE)" in capsys.readouterr().out
 
 
 def test_remove_unsafe_toml_reports_structured_failure(fake_home, monkeypatch):
@@ -316,3 +316,15 @@ def test_tools_json_survives_redirection_in_an_ansi_code_page(tmp_path):
     assert out.returncode == 0, out.stderr.decode("utf-8", "replace")[-500:]
     tools = json.loads(out.stdout.decode("utf-8"))
     assert any("срезы" in t["description"] for t in tools)
+
+
+def test_shortcut_requests_project_for_legacy_vscode(fake_home, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    answers = iter(["2", "vscode,copilot", str(fake_home), "core"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert cli.setup_cmd([]) == 0
+    assert not (tmp_path / ".vscode").exists()
+    expected = {"OFFICE_LIVE_MODE": "readonly", "OFFICE_LIVE_TOOLSETS": "core"}
+    for path, key in ((fake_home / ".vscode/mcp.json", "servers"), (fake_home / ".copilot/mcp-config.json", "mcpServers")):
+        assert _servers(path, [key])["office-live"]["env"] == expected

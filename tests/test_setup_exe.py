@@ -89,7 +89,12 @@ def test_silent_install_upgrade_uninstall():
                 assert exe.is_file() and client.list_tools()
             finally:
                 client.close()
-            run(setup, *base, f"/LOG={test_root / 'after-busy-upgrade.log'}")
+            run(setup, *base, "/CLIENTS=copilot,opencode", "/ACCESS=readonly", "/TOOLSETS=core", f"/LOG={test_root / 'after-busy-upgrade.log'}")
+            copilot = Path(env["USERPROFILE"]) / ".copilot/mcp-config.json"
+            opencode = Path(env["USERPROFILE"]) / ".config/opencode/opencode.json"
+            for path, section, key in ((copilot, "mcpServers", "env"), (opencode, "mcp", "environment")):
+                entry = json.loads(path.read_text(encoding="utf8"))[section]["office-live"]
+                assert entry[key] == {"OFFICE_LIVE_MODE": "readonly", "OFFICE_LIVE_TOOLSETS": "core"}
             # An omitted /CLIENTS on upgrade must keep both the entry and its access mode.
             run(exe, "setup", "--yes", "--clients", "codex", "--readonly")
             config = Path(env["CODEX_HOME"]) / "config.toml"
@@ -115,6 +120,7 @@ def test_silent_install_upgrade_uninstall():
             assert not (root / "app/office-live-mcp.files.json").exists()
             assert foreign.read_text(encoding="utf-8") == "keep this unrelated file"
             assert 'mcp_servers.office-live' not in config.read_text(encoding="utf-8")
+            assert all("office-live" not in p.read_text(encoding="utf8") for p in (copilot, opencode))
             data = json.loads(state.read_text(encoding="utf-8"))
             assert data["root"] == "" and data["registrations"] == []
             assert list(config.parent.glob("*.bak-*"))

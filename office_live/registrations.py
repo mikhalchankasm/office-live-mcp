@@ -10,8 +10,11 @@ from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
 
-from . import cli
+from . import cli, json_config
 from .state import file_lock, read_state, state_path, write_state
+
+
+LEGACY_CLIENTS = ("claude-code", "claude-desktop", "cursor", "codex", "zcode")
 
 
 def codex_home() -> Path:
@@ -102,7 +105,7 @@ def read_entry(spec, raw=None):
             raise ValueError("Нет парсера TOML: установите tomli для Python 3.10; исправьте конфигурацию вручную")
         data = parser.loads(text)
     else:
-        data = json.loads(text) if text.strip() else {}
+        data = json_config.parse(text)
     node = data
     for key in spec["keys"]:
         if not isinstance(node, dict):
@@ -111,6 +114,17 @@ def read_entry(spec, raw=None):
     if not isinstance(node, dict):
         raise ValueError(f"Список серверов в {path} не является объектом/таблицей; исправьте вручную")
     entry = node.get(spec["name"])
+    if spec["name"] in node and entry is None:
+        raise ValueError(f"Пустая запись {spec['name']} в {path}; исправьте вручную")
+    if spec["client"] == "opencode" and isinstance(entry, dict) and entry.get("type") == "local":
+        entry = entry.copy()
+        command = entry.get("command")
+        if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command) or "args" in entry or "env" in entry:
+            raise ValueError(f"Неверная команда OpenCode в {path}")
+        entry.pop("type")
+        entry.update(command=command[0], args=command[1:])
+        if "environment" in entry:
+            entry["env"] = entry.pop("environment")
     if entry is not None and (not isinstance(entry, dict) or not isinstance(entry.get("env", {}), dict)):
         raise ValueError(f"Неверная запись {spec['name']} в {path}; исправьте вручную")
     return text, data, entry
@@ -159,8 +173,13 @@ def render(spec, text, data, entry):
     if entry is None:
         node.pop(spec["name"], None)
     else:
+        entry = entry.copy()
+        if spec["client"] == "opencode":
+            entry.update(type="local", command=[entry["command"], *entry.pop("args", [])])
+            if "env" in entry:
+                entry["environment"] = entry.pop("env")
         node[spec["name"]] = entry
-    return json.dumps(data, ensure_ascii=False, indent=2)
+    return json_config.edit(text, [*spec["keys"], spec["name"]], entry, data)
 
 
 def record_key(spec):
@@ -173,7 +192,7 @@ def _upsert(state, record):
     state["registrations"] = [r for r in state["registrations"] if record_key(r) != record_key(record)] + [record]
 
 
-def configure(spec, explicit, reset=False, full=False, force=False, dry_run=False, server=None):
+def configure(spec, explicit, reset=False, full=False, force=False, dry_run=False, server=None, *, only_new=False):
     read_state()  # предварительная проверка нужна и для dry-run
     path = Path(spec["path"])
     command, args, root = identity()
@@ -186,17 +205,23 @@ def configure(spec, explicit, reset=False, full=False, force=False, dry_run=Fals
             text, data, previous = read_entry(spec, before)
             if previous is not None and not belongs(previous, command, args) and not force:
                 raise ValueError(f"Конфликт {path}: запись {spec['name']} запускает {previous.get('command')!r}. Для замены нужен --force")
+            if only_new and previous is not None:
+                return False  # existing manual connection; do not take ownership
             entry = {} if reset else copy.deepcopy(previous or {})
             env = cli._merge_env(entry.get("env", {}), explicit, reset, full)
             entry.update(command=command, args=args)
             entry.pop("url", None)
             if spec["typed"] or "type" in entry:
                 entry["type"] = "stdio"
+            if spec["client"] == "copilot" and (not previous or reset):
+                entry["tools"] = ["*"]
             if env:
                 entry["env"] = env
             else:
                 entry.pop("env", None)
-            result = render(spec, text, data, entry)
+            result = text if entry == previous else render(spec, text, data, entry)
+            if read_entry(spec, result.encode("utf-8"))[2] != entry:
+                raise ValueError(f"Отказ от записи {path}: проверьте формат конфигурации")
             if dry_run:
                 print(f"ПЛАН: {'изменить' if previous else 'создать'} {path}: {spec['name']} → {command}; учесть в {state_path()}")
                 return
@@ -204,6 +229,8 @@ def configure(spec, explicit, reset=False, full=False, force=False, dry_run=Fals
                 state = read_state()
                 if _bytes(path) != before:
                     continue
+                if only_new and any(record_key(r) == record_key(spec) for r in state["registrations"]):
+                    raise ValueError(f"{path}: регистрация уже учитывается отдельно; проверьте через setup")
                 if result.encode("utf-8") != before:
                     cli._backup(path)
                 if _bytes(path) != before:
@@ -221,7 +248,7 @@ def configure(spec, explicit, reset=False, full=False, force=False, dry_run=Fals
                 record["status"] = "confirmed"
                 write_state(state)
             print(f"Запись клиента записана и прочитана обратно: {path} ({spec['scope']}). Нужен перезапуск клиента.")
-            return
+            return True
         raise ValueError(f"Файл {path} изменён параллельно дважды; ничего не перезаписано. Повторите команду.")
 
 
@@ -274,9 +301,9 @@ def remove_client(client, scope=None, project="", config="", dry_run=False):
 def adopt_legacy(root: Path, problems: list[str] | None = None):
     """Учитываем существующие пользовательские записи старой установки, не переписывая конфиги."""
     command = str(root / "app" / "office-live-mcp.exe")
-    for client in cli.CLIENT_LABELS:
-        if client == "vscode":
-            continue
+    # Only these clients existed before registration tracking. Never adopt an
+    # unrelated manual snippet in a newly supported profile during a silent install.
+    for client in LEGACY_CLIENTS:
         spec = target(client)
         path = Path(spec["path"])
         if not path.exists():

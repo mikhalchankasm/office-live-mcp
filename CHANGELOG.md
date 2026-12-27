@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 — 2026-12-27
+
+Faster large document inspection and safer closing in Word and Excel.
 
 - Word table listings count paragraphs in one pass. Text pages normalize line breaks only within the requested slice.
 - Close commands report an error if Office still lists the same object after closing.

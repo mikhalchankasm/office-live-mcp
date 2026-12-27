@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-27
+
+Connect more Windows MCP clients, choose tool presets and prepare validated WinGet updates.
 
 - Connect GitHub Copilot (VS Code and CLI), Google Antigravity, LM Studio, OpenCode, Cline (CLI and VS Code) and OpenClaw on Windows. Copy a JSON example for other MCP clients.
 - Pick all, core, Excel or Word tools for new connections in setup. Existing connections retain their settings.

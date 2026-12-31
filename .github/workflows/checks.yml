@@ -95,3 +95,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/office-live-mcp-*-win64.zip dist/office-live-mcp-*-setup.exe --title "$GITHUB_REF_NAME" --generate-notes
+
+  winget-submit:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # release.py requires a passing check on PRs too. No checkout or project code in this job.
+      - name: Confirm that CI uploaded one WinGet bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name=="winget-manifests" and (.expired|not))] | length')
+          test "$count" = 1
+      - name: Queue the WinGet check on main after publication
+        if: github.repository == 'mikhalchankasm/office-live-mcp' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run winget-submit.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID" -f dry_run=false

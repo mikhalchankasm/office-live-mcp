@@ -1,11 +1,13 @@
-"""Prepare the owner submission. Never invoke a submit command or run setup."""
+"""Prepare the WinGet manifests. Never run setup."""
 import argparse
 import hashlib
 import json
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 if __package__:
@@ -19,6 +21,17 @@ SCHEMAS = ("https://raw.githubusercontent.com/microsoft/winget-cli/"
            "3cd30920bb9b603bf350f92ec8578a9be9d68543/schemas/JSON/manifests/v1.28.0")
 
 
+def load_schema(kind):
+    for attempt in range(3):
+        try:
+            with urlopen(f"{SCHEMAS}/manifest.{kind}.1.28.0.json", timeout=30) as response:
+                return json.load(response)
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if attempt == 2 or (isinstance(exc, HTTPError) and exc.code not in (408, 429, 500, 502, 503, 504)):
+                raise
+            time.sleep(2 ** attempt)
+
+
 def validate_schemas(directory):
     # Windows runners may not have App Installer. No schema dependencies in the server.
     import jsonschema
@@ -28,10 +41,16 @@ def validate_schemas(directory):
         data = yaml.safe_load(path.read_text(encoding="utf8"))
         kind = data["ManifestType"]
         release.require(kind in {"version", "installer", "defaultLocale", "locale"}, "unexpected schema")
-        with urlopen(f"{SCHEMAS}/manifest.{kind}.1.28.0.json", timeout=30) as response:
-            schema = json.load(response)
+        schema = load_schema(kind)
         # PyYAML decodes ReleaseDate as datetime.date.
         jsonschema.validate(json.loads(json.dumps(data, default=str)), schema)
+
+
+def manifests(target, day, digest):
+    for suffix in ("", ".installer", ".locale.en-US", ".locale.ru-RU"):
+        filename = PACKAGE + suffix + ".yaml"
+        template = (TEMPLATES / (filename + ".in")).read_text(encoding="utf8")
+        yield filename, template.replace("PACKAGE_VERSION", target).replace("RELEASE_DATE", day.isoformat()).replace("SETUP_SHA256", digest)
 
 
 def prepare(setup, output, day, validate, tag=None):
@@ -49,10 +68,7 @@ def prepare(setup, output, day, validate, tag=None):
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         folder = Path(tmp) / target
         folder.mkdir()
-        for suffix in ("", ".installer", ".locale.en-US", ".locale.ru-RU"):
-            filename = PACKAGE + suffix + ".yaml"
-            template = (TEMPLATES / (filename + ".in")).read_text(encoding="utf8")
-            manifest = template.replace("PACKAGE_VERSION", target).replace("RELEASE_DATE", day.isoformat()).replace("SETUP_SHA256", digest)
+        for filename, manifest in manifests(target, day, digest):
             (folder / filename).write_text(manifest, encoding="utf8", newline="\n")
         validate(folder)
         folder.rename(destination)

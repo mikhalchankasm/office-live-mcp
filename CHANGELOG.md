@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Stable GitHub releases now queue automatic WinGet update PRs with manifest verification and duplicate checks.
+
 ## 0.7.0 — 2026-12-27
 
 Connect more Windows MCP clients, choose tool presets and prepare validated WinGet updates.
